@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: the gates only read the repo.
+permissions:
+  contents: read
+
+# A newer push to the same ref makes an in-flight run irrelevant.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # 20 is the current floor (see engines). 22 is tested ahead of need:
+        # the AWS SDK warns that releases after January 2027 require Node >= 22,
+        # so this proves the bump is safe before it becomes forced.
+        node: [20, 22]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # No version pin here — it is read from the `packageManager` field in
+      # package.json, so CI cannot drift from what the repo declares.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      # Fails if the lockfile has drifted from package.json, rather than
+      # silently resolving something CI never verified.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      # No services and no secrets: the suite is fully offline. The crypto tests
+      # are pure, and the pipeline tests mock the storage module while the queue
+      # connects to Redis lazily, so importing it opens no socket.
+      - name: Test
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build

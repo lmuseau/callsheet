@@ -1,5 +1,7 @@
 # Callsheet
 
+[![CI](https://github.com/lmuseau/callsheet/actions/workflows/ci.yml/badge.svg)](https://github.com/lmuseau/callsheet/actions/workflows/ci.yml)
+
 Multi-platform short-form video scheduler for **TikTok**, **Instagram Reels**, and **Facebook Reels**.
 
 Modular monolith on a $0/mo stack: Next.js (App Router), Node/Express, Neon PostgreSQL,
