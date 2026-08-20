@@ -1,0 +1,22 @@
+{
+  "name": "callsheet",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Multi-platform short-form video scheduler for TikTok, Instagram Reels, and Facebook Reels",
+  "engines": {
+    "node": ">=20.11.0",
+    "pnpm": ">=9"
+  },
+  "packageManager": "pnpm@9.9.0",
+  "scripts": {
+    "dev": "pnpm --filter @callsheet/server dev",
+    "dev:worker": "pnpm --filter @callsheet/server dev:worker",
+    "build": "pnpm --recursive build",
+    "typecheck": "pnpm --recursive typecheck",
+    "lint": "pnpm --recursive lint",
+    "test": "pnpm --recursive test",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:reset": "docker compose down -v && docker compose up -d"
+  }
+}

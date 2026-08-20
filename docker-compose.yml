@@ -1,0 +1,52 @@
+# Local development services only.
+#
+# In production these are replaced by their free-tier managed equivalents:
+#   postgres -> Neon    (DATABASE_URL)
+#   redis    -> Upstash (REDIS_URL)
+#
+# The connection strings are the only thing that differs, so the same code paths
+# run in both environments.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: callsheet-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: callsheet
+      POSTGRES_PASSWORD: local_dev_password
+      POSTGRES_DB: callsheet
+      # Speeds up local resets; never use this in a deployed environment.
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U callsheet -d callsheet"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: callsheet-redis
+    restart: unless-stopped
+    # appendonly keeps queued jobs across container restarts, matching the
+    # durability BullMQ assumes in production.
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+volumes:
+  pgdata:
+  redisdata:
