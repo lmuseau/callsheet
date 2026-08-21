@@ -6,7 +6,7 @@
  * single-use and binding properties are worth pinning down explicitly.
  */
 
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const { applyTestEnv } = await import("../../db/testing.js");
 applyTestEnv();
@@ -18,14 +18,24 @@ const { UnauthorizedError } = await import("../../utils/errors.js");
 
 let available = true;
 
-beforeEach(async () => {
+// Probed once, not per test: a per-test probe against an unreachable Redis
+// burns the hook timeout on every case instead of failing fast. Mirrors the
+// database harness — skip locally so `pnpm test` works with Docker down, but
+// fail loudly in CI, where a silently skipped security test is worse than none.
+beforeAll(async () => {
   try {
     await createOAuthState("probe", "meta");
-  } catch {
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+
+    if (process.env["CI"] !== undefined && process.env["CI"] !== "") {
+      throw new Error(`OAuth state tests require Redis, and CI has none: ${reason}`, { cause });
+    }
+
     available = false;
-    console.warn("Skipping OAuth state tests — Redis unreachable. Run `pnpm db:up`.");
+    console.warn(`Skipping OAuth state tests — Redis unreachable (${reason}). Run \`pnpm db:up\`.`);
   }
-});
+}, 15_000);
 
 afterAll(async () => {
   await closeOAuthStateStore();
