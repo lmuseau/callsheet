@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Multi-platform short-form video scheduler for TikTok, Instagram Reels, and Facebook Reels",
+  "license": "MIT",
   "engines": {
     "node": ">=20.11.0",
     "pnpm": ">=9"

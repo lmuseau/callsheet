@@ -129,3 +129,7 @@ Each of these cost real debugging time and is commented at the relevant line.
 - **Authentication on `POST /api/uploads/presign`.** It currently hardcodes a dev user, and
   `userId` scopes the object key. This must not ship as-is.
 - `apps/web` — Next.js App Router frontend
+
+## License
+
+MIT — see [LICENSE](LICENSE).
