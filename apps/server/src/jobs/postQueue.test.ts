@@ -42,6 +42,28 @@ vi.mock("../services/storage.js", () => ({
   closeStorageClient: () => undefined,
 }));
 
+// Credentials and delivery bookkeeping are mocked so this stays a unit test of
+// pipeline ORDERING. Their real behaviour against PostgreSQL is covered by
+// services/accountRepository.test.ts.
+const getDecryptedAccountTokens = vi.fn();
+
+vi.mock("../services/accountRepository.js", () => ({
+  getDecryptedAccountTokens: (id: string) => getDecryptedAccountTokens(id) as unknown,
+}));
+
+const ensureDelivery = vi.fn();
+const markDeliveryProcessing = vi.fn();
+const markDeliveryPublished = vi.fn();
+const markDeliveryFailed = vi.fn();
+
+vi.mock("../services/deliveryRepository.js", () => ({
+  ensureDelivery: (input: unknown) => ensureDelivery(input) as unknown,
+  markDeliveryProcessing: (id: string) => markDeliveryProcessing(id) as unknown,
+  markDeliveryPublished: (id: string, platformPostId: string) =>
+    markDeliveryPublished(id, platformPostId) as unknown,
+  markDeliveryFailed: (id: string, message: string) => markDeliveryFailed(id, message) as unknown,
+}));
+
 const { processPostJob, buildJobId } = await import("./postQueue.js");
 const { NotImplementedError, PermanentPostError } = await import("../utils/errors.js");
 
@@ -74,6 +96,28 @@ beforeEach(() => {
   generatePresignedDownloadUrl.mockResolvedValue({
     downloadUrl: "https://example.invalid/signed",
     expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  });
+  ensureDelivery.mockResolvedValue({
+    id: "delivery-1",
+    postId: "post_1",
+    platform: "tiktok",
+    status: "queued",
+    attempts: 0,
+    platformPostId: null,
+    publishedAt: null,
+  });
+  markDeliveryProcessing.mockResolvedValue(1);
+  markDeliveryPublished.mockResolvedValue(undefined);
+  markDeliveryFailed.mockResolvedValue(undefined);
+  getDecryptedAccountTokens.mockResolvedValue({
+    socialAccountId: "acct_1",
+    userId: "user_1",
+    platform: "tiktok",
+    platformAccountId: "open-id-1",
+    accessToken: "act.unit-test-token",
+    refreshToken: null,
+    tokenExpiresAt: null,
+    isExpired: false,
   });
 });
 

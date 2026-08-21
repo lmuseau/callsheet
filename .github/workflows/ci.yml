@@ -27,6 +27,25 @@ jobs:
         # so this proves the bump is safe before it becomes forced.
         node: [20, 22]
 
+    # Integration tests exercise the real schema — constraints, cascades and
+    # enum domains only exist in PostgreSQL, not in TypeScript. The suite was
+    # fully offline when this workflow was first written; it no longer is.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: callsheet
+          POSTGRES_PASSWORD: local_dev_password
+          POSTGRES_DB: callsheet
+        ports:
+          - 5432:5432
+        # Without this the test step races the container's startup.
+        options: >-
+          --health-cmd "pg_isready -U callsheet -d callsheet"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - uses: actions/checkout@v7
 
@@ -50,11 +69,14 @@ jobs:
       - name: Lint
         run: pnpm lint
 
-      # No services and no secrets: the suite is fully offline. The crypto tests
-      # are pure, and the pipeline tests mock the storage module while the queue
-      # connects to Redis lazily, so importing it opens no socket.
+      # Tests create and migrate their own per-worker database from this URL,
+      # so no migration step is needed here. CI is set by GitHub, which makes
+      # the harness FAIL rather than skip if PostgreSQL is unreachable — a
+      # silently skipped integration suite reports green either way.
       - name: Test
         run: pnpm test
+        env:
+          DATABASE_URL: postgresql://callsheet:local_dev_password@localhost:5432/callsheet
 
       - name: Build
         run: pnpm build

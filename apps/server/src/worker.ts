@@ -10,6 +10,7 @@
 import "dotenv/config";
 
 import { env } from "./config/env.js";
+import { closeDatabase } from "./db/index.js";
 import { closePostWorker, startPostWorker } from "./jobs/postQueue.js";
 import { closeStorageClient } from "./services/storage.js";
 import { toError } from "./utils/errors.js";
@@ -42,6 +43,9 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
 
   try {
     await closePostWorker();
+    // After the worker, not before: a job still finishing needs the database to
+    // record its delivery outcome.
+    await closeDatabase();
     closeStorageClient();
     logger.info("Worker drained cleanly");
     process.exit(0);

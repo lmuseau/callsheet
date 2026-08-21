@@ -7,9 +7,10 @@ Multi-platform short-form video scheduler for **TikTok**, **Instagram Reels**, a
 Modular monolith on a $0/mo stack: Next.js (App Router), Node/Express, Neon PostgreSQL,
 Upstash Redis, BullMQ, Cloudflare R2, Docker.
 
-> **Phase 1 scaffold.** The infrastructure spine is built and verified. OAuth flows, the database
-> schema, real transcoding, and the platform API calls are Phase 2 — their seams are typed and
-> marked `TODO(phase-2)`.
+> **Phase 2.** The infrastructure spine and the persistence layer are built and verified. OAuth
+> flows, real transcoding, and the platform API calls remain stubbed behind typed seams marked
+> `TODO(phase-2)` / `TODO(phase-3)`, so the pipeline runs end to end against real encrypted
+> credentials while TikTok domain verification and Meta app review complete.
 
 ## Architecture
 
@@ -29,7 +30,7 @@ API ──3. schedulePost() ──▶ Redis ──▶ Worker ┘
                           (BullMQ)     │
                                        ├─ validate  (HeadObject)
                                        ├─ transcode (Phase 1: pass-through)
-                                       └─ dispatch  (Phase 2: TikTok / Meta)
+                                       └─ dispatch  (decrypt token → platform stub)
 ```
 
 Two processes, deliberately: an API redeploy must not kill a publish that is mid-flight.
@@ -82,6 +83,9 @@ curl -s localhost:4000/readyz
 | `pnpm test` | Vitest |
 | `pnpm build` | Compile to `dist/` (tests excluded) |
 | `pnpm db:up` / `db:down` | Start / stop local Postgres + Redis |
+| `pnpm db:generate` | Generate a migration from the schema |
+| `pnpm db:migrate` | Apply pending migrations |
+| `pnpm db:studio` | Browse the database in Drizzle Studio |
 | `pnpm db:reset` | Destroy volumes and recreate |
 
 ## Layout
@@ -89,10 +93,15 @@ curl -s localhost:4000/readyz
 ```
 apps/server/src/
   config/env.ts          Zod-validated environment; fails fast at boot
+  db/schema.ts           Drizzle schema — five tables, enums, constraints
+  db/index.ts            Connection; picks the driver from the URL
+  db/seed.ts             Development-only user seed
   utils/crypto.ts        AES-256-GCM token encryption at rest
   utils/errors.ts        Error taxonomy — drives HTTP status and retry policy
   utils/logger.ts        Pino, with secret redaction
   services/storage.ts    Cloudflare R2 presigning and object metadata
+  services/accountRepository.ts   OAuth tokens, encrypted at rest
+  services/deliveryRepository.ts  Per-platform delivery bookkeeping
   jobs/postQueue.ts      BullMQ queue, worker, and publish pipeline
   jobs/steps/            validate → transcode → dispatch
   index.ts               API entrypoint
@@ -117,13 +126,21 @@ Each of these cost real debugging time and is commented at the relevant line.
 - **TypeScript is pinned to 5.9.3**, not the newer 7.x. TS 7.0 ships no public compiler API until
   7.1, and `typescript-eslint` declares `typescript >=4.8.4 <6.1.0` — 7.x would disable type-aware
   linting entirely. Revisit after 7.1.
+- **`@neondatabase/serverless` cannot reach a local Postgres.** It talks to Neon's proxy, not the
+  wire protocol over TCP, so `db/index.ts` picks `node-postgres` for non-Neon URLs. Neon uses the
+  WebSocket driver rather than `neon-http`, which cannot do multi-statement transactions.
+- **Token AAD is bound to the business key**, not the row uuid. `saveSocialAccount` upserts, so a
+  reconnect keeps the original id — a uuid-based AAD would stop decrypting after the first
+  reconnect.
+- **Integration tests use one database per Vitest worker.** Vitest runs test files in parallel;
+  sharing a database means one file's truncation deletes rows another is asserting on.
 - **Node 20 vs 22.** The AWS SDK warns that releases after January 2027 will require Node ≥ 22.
   Fine today; plan the bump.
 
-## Phase 2
+## Phase 3
 
-- OAuth for Meta and TikTok, storing tokens via `encryptToken`
-- Database schema and migrations
+- OAuth for Meta and TikTok, storing tokens via `saveSocialAccount`
+- Token refresh — an expired connection currently fails permanently and asks the user to reconnect
 - Real ffmpeg transcoding (`fluent-ffmpeg` + `ffmpeg-static`)
 - Platform dispatchers — see the per-platform notes in `jobs/steps/dispatch.ts`
 - **Authentication on `POST /api/uploads/presign`.** It currently hardcodes a dev user, and

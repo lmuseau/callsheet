@@ -30,6 +30,12 @@ import { Queue, UnrecoverableError, Worker, type Job, type JobsOptions } from "b
 import { Redis } from "ioredis";
 
 import { env } from "../config/env.js";
+import {
+  ensureDelivery,
+  markDeliveryFailed,
+  markDeliveryProcessing,
+  markDeliveryPublished,
+} from "../services/deliveryRepository.js";
 import { PermanentPostError, isAppError, toError } from "../utils/errors.js";
 import { createLogger } from "../utils/logger.js";
 import { dispatchToPlatform, isPlatform, type DispatchResult, type Platform } from "./steps/dispatch.js";
@@ -238,37 +244,71 @@ export async function processPostJob(job: PostJob): Promise<PostJobResult> {
 
   jobLog.info("Processing publish job");
 
-  // Step 1 — validate.
-  await job.updateProgress(PostJobProgress.Queued);
-  const media = await validateMedia({ objectKey: mediaObjectKey, postId });
-  await job.updateProgress(PostJobProgress.Validated);
-  await job.log(`Validated media (${String(media.contentLength)} bytes, ${media.contentType})`);
+  // The durable record of this delivery, independent of Redis. Idempotent, so a
+  // retry re-uses the same row and keeps its accumulated attempt history.
+  const delivery = await ensureDelivery({ postId, socialAccountId, platform });
 
-  // Step 2 — transcode (Phase 1: pass-through).
-  const transcoded = await transcodeMedia({ media, postId });
-  await job.updateProgress(PostJobProgress.Transcoded);
-  await job.log(transcoded.transcoded ? "Transcoded media" : "Transcode skipped (Phase 1 stub)");
+  if (delivery.status === "published") {
+    // Already done on an earlier attempt whose acknowledgement was lost. Publish
+    // again and the user gets a duplicate post, so return the recorded result.
+    jobLog.warn(
+      { deliveryId: delivery.id, platformPostId: delivery.platformPostId },
+      "Delivery already published — returning recorded result without re-publishing",
+    );
 
-  // Step 3 — dispatch.
-  const result: DispatchResult = await dispatchToPlatform({
-    postId,
-    userId,
-    platform,
-    socialAccountId,
-    caption,
-    media: transcoded,
-  });
+    return {
+      platform,
+      platformPostId: delivery.platformPostId ?? "",
+      publishedAt: (delivery.publishedAt ?? new Date()).toISOString(),
+      transcoded: false,
+    };
+  }
 
-  await job.updateProgress(PostJobProgress.Dispatched);
-  await job.log(`Published to ${platform} as ${result.platformPostId}`);
-  jobLog.info({ platformPostId: result.platformPostId }, "Publish job completed");
+  const attempts = await markDeliveryProcessing(delivery.id);
 
-  return {
-    platform: result.platform,
-    platformPostId: result.platformPostId,
-    publishedAt: result.publishedAt,
-    transcoded: transcoded.transcoded,
-  };
+  try {
+    // Step 1 — validate.
+    await job.updateProgress(PostJobProgress.Queued);
+    const media = await validateMedia({ objectKey: mediaObjectKey, postId });
+    await job.updateProgress(PostJobProgress.Validated);
+    await job.log(`Validated media (${String(media.contentLength)} bytes, ${media.contentType})`);
+
+    // Step 2 — transcode (Phase 1 stub: pass-through).
+    const transcoded = await transcodeMedia({ media, postId });
+    await job.updateProgress(PostJobProgress.Transcoded);
+    await job.log(transcoded.transcoded ? "Transcoded media" : "Transcode skipped (Phase 1 stub)");
+
+    // Step 3 — resolve credentials and dispatch.
+    const result: DispatchResult = await dispatchToPlatform({
+      postId,
+      userId,
+      platform,
+      socialAccountId,
+      caption,
+      media: transcoded,
+    });
+
+    await markDeliveryPublished(delivery.id, result.platformPostId);
+
+    await job.updateProgress(PostJobProgress.Dispatched);
+    await job.log(`Published to ${platform} as ${result.platformPostId}`);
+    jobLog.info({ platformPostId: result.platformPostId, attempts }, "Publish job completed");
+
+    return {
+      platform: result.platform,
+      platformPostId: result.platformPostId,
+      publishedAt: result.publishedAt,
+      transcoded: transcoded.transcoded,
+    };
+  } catch (cause) {
+    const error = toError(cause);
+
+    // Only the message, never the stack: this column is operator- and
+    // potentially user-facing, and a stack can carry paths and argument values.
+    await markDeliveryFailed(delivery.id, error.message);
+
+    throw error;
+  }
 }
 
 /**

@@ -2,5 +2,11 @@
   // Production emit: same compiler options, but tests stay out of dist/.
   // `pnpm typecheck` uses the base tsconfig so test files are still type-checked.
   "extends": "./tsconfig.json",
-  "exclude": ["node_modules", "dist", "src/**/*.test.ts"]
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/**/*.test.ts",
+    "src/db/testing.ts",
+    "src/db/drizzle.config.ts"
+  ]
 }

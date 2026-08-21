@@ -13,10 +13,19 @@ import express, { type NextFunction, type Request, type Response } from "express
 import helmet from "helmet";
 import { z } from "zod";
 
-import { corsOrigins, env, isProduction } from "./config/env.js";
+import { corsOrigins, env, isDevelopment, isProduction } from "./config/env.js";
+import { closeDatabase, pingDatabase } from "./db/index.js";
+import { ensureDevelopmentUser } from "./db/seed.js";
 import { closePostQueue, pingRedis } from "./jobs/postQueue.js";
+import { createMediaAsset } from "./services/mediaRepository.js";
 import { ALLOWED_UPLOAD_CONTENT_TYPES, closeStorageClient, generatePresignedUploadUrl } from "./services/storage.js";
-import { NotFoundError, ValidationError, isAppError, toError } from "./utils/errors.js";
+import {
+  NotFoundError,
+  UnauthorizedError,
+  ValidationError,
+  isAppError,
+  toError,
+} from "./utils/errors.js";
 import { logger } from "./utils/logger.js";
 
 const app = express();
@@ -42,10 +51,13 @@ app.get("/healthz", (_req: Request, res: Response) => {
 
 /** Readiness: checks the dependencies this process actually needs. */
 app.get("/readyz", async (_req: Request, res: Response) => {
-  const redisOk = await pingRedis();
-  res.status(redisOk ? 200 : 503).json({
-    status: redisOk ? "ok" : "degraded",
+  const [redisOk, dbOk] = await Promise.all([pingRedis(), pingDatabase()]);
+  const ready = redisOk && dbOk;
+
+  res.status(ready ? 200 : 503).json({
+    status: ready ? "ok" : "degraded",
     redis: redisOk ? "ok" : "unreachable",
+    database: dbOk ? "ok" : "unreachable",
   });
 });
 
@@ -73,12 +85,14 @@ app.post("/api/uploads/presign", async (req: Request, res: Response) => {
     );
   }
 
-  // TODO(phase-2): SECURITY — replace with the authenticated session user.
-  // This endpoint MUST NOT ship without auth: `userId` scopes the object key,
-  // so an unauthenticated caller can currently write into any user's prefix and
-  // consume the storage quota.
-  const userId = "dev-user";
+  // TODO(phase-3): SECURITY — replace with the authenticated session user.
+  // This endpoint MUST NOT ship without auth: `userId` scopes the object key
+  // AND owns the media row, so an unauthenticated caller can currently write
+  // into any user's prefix and consume the storage quota.
+  const userId = await resolveRequestUserId();
 
+  // Presign first: validation rejects an oversized or unsupported file here,
+  // before anything is written, so a bad request leaves no orphan row behind.
   const presigned = await generatePresignedUploadUrl({
     userId,
     filename: parsed.data.filename,
@@ -86,8 +100,33 @@ app.post("/api/uploads/presign", async (req: Request, res: Response) => {
     contentLength: parsed.data.contentLength,
   });
 
-  res.status(201).json(presigned);
+  // Recorded as `pending_upload`: the row exists before the bytes do, so an
+  // abandoned upload is still discoverable instead of becoming an orphan object
+  // in R2 that nothing references.
+  const asset = await createMediaAsset({
+    userId,
+    objectKey: presigned.objectKey,
+    contentType: parsed.data.contentType,
+    fileSizeBytes: parsed.data.contentLength,
+  });
+
+  res.status(201).json({ ...presigned, mediaAssetId: asset.id });
 });
+
+/**
+ * Resolves the acting user.
+ *
+ * Development seeds and reuses a single local user so the schema is exercisable
+ * end to end. Any other environment has no way to identify a caller yet, and
+ * must fail loudly rather than inventing one.
+ */
+async function resolveRequestUserId(): Promise<string> {
+  if (isDevelopment) return ensureDevelopmentUser();
+
+  throw new UnauthorizedError(
+    "Authentication is not implemented yet, so uploads are disabled outside development.",
+  );
+}
 
 /* -------------------------------------------------------------------------- */
 /* Errors                                                                     */
@@ -145,6 +184,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
 
   try {
     await closePostQueue();
+    await closeDatabase();
     closeStorageClient();
   } catch (error) {
     logger.error({ err: toError(error) }, "Error during shutdown");
