@@ -55,8 +55,15 @@ Generate the encryption key and paste it into `apps/server/.env`:
 openssl rand -hex 32
 ```
 
-Point `DATABASE_URL` and `REDIS_URL` at the local containers (both variants are commented in the
-template), then run the two processes in separate shells:
+Fill in the values — **[docs/SETUP.md](docs/SETUP.md) walks through every service** — then check
+your configuration:
+
+```bash
+pnpm verify:env
+```
+
+It reports each service independently and prints no secrets. Then run the two processes in
+separate shells:
 
 ```bash
 pnpm dev
@@ -86,6 +93,7 @@ curl -s localhost:4000/readyz
 | `pnpm db:generate` | Generate a migration from the schema |
 | `pnpm db:migrate` | Apply pending migrations |
 | `pnpm db:studio` | Browse the database in Drizzle Studio |
+| `pnpm verify:env` | Check every external service is reachable and configured |
 | `pnpm db:reset` | Destroy volumes and recreate |
 
 ## Layout
