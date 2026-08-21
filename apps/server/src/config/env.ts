@@ -60,7 +60,7 @@ const envSchema = z.object({
   META_APP_ID: z.string().min(1),
   META_APP_SECRET: z.string().min(1),
   META_REDIRECT_URI: z.string().min(1),
-  META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/, "must look like v21.0").default("v21.0"),
+  META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/, "must look like v25.0").default("v25.0"),
 
   /* TikTok ----------------------------------------------------------------- */
   TIKTOK_CLIENT_KEY: z.string().min(1),

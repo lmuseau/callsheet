@@ -12,11 +12,21 @@ import "dotenv/config";
 import { env } from "./config/env.js";
 import { closeDatabase } from "./db/index.js";
 import { closePostWorker, startPostWorker } from "./jobs/postQueue.js";
+import {
+  closeTokenRefresh,
+  registerTokenRefreshSchedule,
+  startTokenRefreshWorker,
+} from "./jobs/tokenRefreshJob.js";
 import { closeStorageClient } from "./services/storage.js";
 import { toError } from "./utils/errors.js";
 import { logger } from "./utils/logger.js";
 
 const worker = startPostWorker();
+
+// Credentials expire whether or not anyone is publishing, so the refresh worker
+// runs alongside the publish worker rather than as a separate deployment.
+startTokenRefreshWorker();
+await registerTokenRefreshSchedule();
 
 logger.info(
   { concurrency: env.WORKER_CONCURRENCY, env: env.NODE_ENV },
@@ -43,6 +53,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
 
   try {
     await closePostWorker();
+    await closeTokenRefresh();
     // After the worker, not before: a job still finishing needs the database to
     // record its delivery outcome.
     await closeDatabase();

@@ -12,7 +12,7 @@
  *      cannot ride along into a list response or a log line by accident.
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull, lte, or } from "drizzle-orm";
 
 import { db } from "../db/index.js";
 import { socialAccounts, type PlatformName } from "../db/schema.js";
@@ -237,6 +237,39 @@ export async function findSocialAccount(
     .limit(1);
 
   return rows[0] ?? null;
+}
+
+/**
+ * Accounts whose credentials are due for renewal.
+ *
+ * Thresholds are per-platform because token lifetimes differ by orders of
+ * magnitude: Meta's long-lived user token runs ~60 days, while TikTok's access
+ * token lasts 24 hours. A single cutoff cannot serve both — a 24-hour window
+ * would match every TikTok token on every run, and a 7-day window would never
+ * fire soon enough for one.
+ *
+ * Rows with no `tokenExpiresAt` are excluded: that is what a non-expiring
+ * credential looks like, and there is nothing to renew.
+ */
+export async function listAccountsNeedingRefresh(
+  thresholds: Readonly<Partial<Record<PlatformName, number>>>,
+): Promise<SocialAccountSummary[]> {
+  const now = Date.now();
+
+  const conditions = Object.entries(thresholds).map(([platform, windowMs]) =>
+    and(
+      eq(socialAccounts.platform, platform as PlatformName),
+      isNotNull(socialAccounts.tokenExpiresAt),
+      lte(socialAccounts.tokenExpiresAt, new Date(now + (windowMs ?? 0))),
+    ),
+  );
+
+  if (conditions.length === 0) return [];
+
+  return db
+    .select(summaryColumns)
+    .from(socialAccounts)
+    .where(conditions.length === 1 ? conditions[0] : or(...conditions));
 }
 
 export { buildTokenAad };

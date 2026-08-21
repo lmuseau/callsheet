@@ -31,8 +31,20 @@ export type TestDatabase = NodePgDatabase<typeof schema>;
 let pool: pg.Pool | undefined;
 let database: TestDatabase | undefined;
 
+const LOCAL_FALLBACK = "postgresql://callsheet:local_dev_password@localhost:5432/callsheet";
+
+/**
+ * Where the test databases live.
+ *
+ * TEST_DATABASE_URL wins over DATABASE_URL deliberately. Once DATABASE_URL
+ * points at Neon, deriving test databases from it would create one per Vitest
+ * worker on the production host and truncate tables across the network — slow,
+ * wasteful of free-tier compute, and destructive setup aimed at the real
+ * database. CI sets only DATABASE_URL (its own Postgres service), so the
+ * fallback is what runs there.
+ */
 function baseConnectionString(): string {
-  return process.env["DATABASE_URL"] ?? "postgresql://callsheet:local_dev_password@localhost:5432/callsheet";
+  return process.env["TEST_DATABASE_URL"] ?? process.env["DATABASE_URL"] ?? LOCAL_FALLBACK;
 }
 
 /**
@@ -90,6 +102,8 @@ async function ensureTestDatabaseExists(): Promise<void> {
  * development database — and the truncation between tests would wipe it.
  */
 export function applyTestEnv(): void {
+  // Redirect the app singleton at the test database too — repositories bind
+  // `db` from env at import time.
   process.env["DATABASE_URL"] = testConnectionString();
   process.env["NODE_ENV"] ??= "test";
   process.env["LOG_LEVEL"] = "silent";

@@ -156,6 +156,11 @@ Review.
 
 ## 6. TikTok — Content Posting API
 
+> **Deferred.** Callsheet does not publish to TikTok yet. `PULL_FROM_URL` requires a verified media
+> domain, and `*.r2.cloudflarestorage.com` belongs to Cloudflare — so TikTok needs an R2 custom
+> domain, which means owning a domain (~$10/year). The dispatcher is stubbed and returns a clear
+> error. Everything below applies when you enable it.
+
 Fills: `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET`, `TIKTOK_REDIRECT_URI`
 
 1. At developers.tiktok.com → **Manage apps** → create an app.

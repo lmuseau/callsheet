@@ -7,10 +7,10 @@ Multi-platform short-form video scheduler for **TikTok**, **Instagram Reels**, a
 Modular monolith on a $0/mo stack: Next.js (App Router), Node/Express, Neon PostgreSQL,
 Upstash Redis, BullMQ, Cloudflare R2, Docker.
 
-> **Phase 2.** The infrastructure spine and the persistence layer are built and verified. OAuth
-> flows, real transcoding, and the platform API calls remain stubbed behind typed seams marked
-> `TODO(phase-2)` / `TODO(phase-3)`, so the pipeline runs end to end against real encrypted
-> credentials while TikTok domain verification and Meta app review complete.
+> **Phase 3.** Meta OAuth, proactive token refresh, and Instagram/Facebook Reels publishing are
+> built. TikTok is deferred — it needs a verified media domain. The Meta drivers are written
+> against published contracts and tested with mocked HTTP; they are **unverified against the live
+> API** until the app passes App Review.
 
 ## Architecture
 
@@ -110,6 +110,10 @@ apps/server/src/
   services/storage.ts    Cloudflare R2 presigning and object metadata
   services/accountRepository.ts   OAuth tokens, encrypted at rest
   services/deliveryRepository.ts  Per-platform delivery bookkeeping
+  services/dispatchers/  Instagram + Facebook drivers, shared HTTP classification
+  services/oauth/        Meta OAuth client (code exchange, long-lived tokens)
+  routes/auth/           /api/auth/meta/{connect,callback}
+  jobs/tokenRefreshJob.ts  Daily credential renewal
   jobs/postQueue.ts      BullMQ queue, worker, and publish pipeline
   jobs/steps/            validate → transcode → dispatch
   index.ts               API entrypoint
@@ -142,13 +146,17 @@ Each of these cost real debugging time and is commented at the relevant line.
   reconnect.
 - **Integration tests use one database per Vitest worker.** Vitest runs test files in parallel;
   sharing a database means one file's truncation deletes rows another is asserting on.
+- **Meta has no PKCE and no `refresh_token` grant.** Long-lived tokens are re-exchanged via
+  `grant_type=fb_exchange_token`; Page tokens never expire. The refresh job renews the *user* token
+  stored alongside the Page token — losing it means losing the ability to re-derive a Page token.
 - **Node 20 vs 22.** The AWS SDK warns that releases after January 2027 will require Node ≥ 22.
   Fine today; plan the bump.
 
 ## Phase 3
 
-- OAuth for Meta and TikTok, storing tokens via `saveSocialAccount`
-- Token refresh — an expired connection currently fails permanently and asks the user to reconnect
+- **Authentication** — `/api/auth/meta/*` and the presign route are development-only until real
+  sessions exist
+- TikTok publishing — needs a verified media domain
 - Real ffmpeg transcoding (`fluent-ffmpeg` + `ffmpeg-static`)
 - Platform dispatchers — see the per-platform notes in `jobs/steps/dispatch.ts`
 - **Authentication on `POST /api/uploads/presign`.** It currently hardcodes a dev user, and

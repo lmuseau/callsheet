@@ -17,6 +17,8 @@ import { corsOrigins, env, isDevelopment, isProduction } from "./config/env.js";
 import { closeDatabase, pingDatabase } from "./db/index.js";
 import { ensureDevelopmentUser } from "./db/seed.js";
 import { closePostQueue, pingRedis } from "./jobs/postQueue.js";
+import { authRouter } from "./routes/auth/index.js";
+import { closeOAuthStateStore } from "./routes/auth/oauthState.js";
 import { createMediaAsset } from "./services/mediaRepository.js";
 import { ALLOWED_UPLOAD_CONTENT_TYPES, closeStorageClient, generatePresignedUploadUrl } from "./services/storage.js";
 import {
@@ -60,6 +62,12 @@ app.get("/readyz", async (_req: Request, res: Response) => {
     database: dbOk ? "ok" : "unreachable",
   });
 });
+
+/* -------------------------------------------------------------------------- */
+/* OAuth                                                                      */
+/* -------------------------------------------------------------------------- */
+
+app.use("/api/auth", authRouter);
 
 /* -------------------------------------------------------------------------- */
 /* Uploads                                                                    */
@@ -184,6 +192,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
 
   try {
     await closePostQueue();
+    await closeOAuthStateStore();
     await closeDatabase();
     closeStorageClient();
   } catch (error) {

@@ -1,10 +1,11 @@
 /**
  * Pipeline step 3 — platform dispatch.
  *
- * PHASE 2 STATUS: the step now resolves and decrypts real credentials before
- * handing off, but each dispatcher still throws NotImplementedError. That is the
- * intended state while TikTok domain verification and Meta app review complete —
- * everything up to the API call is exercised, only the call itself is stubbed.
+ * PHASE 3 STATUS: Instagram and Facebook are implemented in
+ * services/dispatchers/. TikTok remains stubbed — it needs a verified media
+ * domain (see services/dispatchers/index.ts). This module owns the shared
+ * contract and the pre-flight checks; the per-platform HTTP lives in the
+ * drivers.
  *
  * All three platforms follow the same shape — hand them a URL, poll for the
  * result — so they share one `PlatformDispatcher` interface. The differences
@@ -12,8 +13,9 @@
  */
 
 import { getDecryptedAccountTokens } from "../../services/accountRepository.js";
+import { dispatchers } from "../../services/dispatchers/index.js";
 import { generatePresignedDownloadUrl } from "../../services/storage.js";
-import { NotImplementedError, PermanentPostError } from "../../utils/errors.js";
+import { PermanentPostError } from "../../utils/errors.js";
 import { createLogger } from "../../utils/logger.js";
 import type { TranscodeOutput } from "./transcode.js";
 
@@ -60,71 +62,8 @@ export interface DispatchResult {
   readonly publishedAt: string;
 }
 
-export type PlatformDispatcher = (input: DispatchInput) => Promise<DispatchResult>;
-
-/**
- * TikTok Content Posting API.
- *
- * Phase 2 notes:
- *   - `POST /v2/post/publish/video/init/` with `source: PULL_FROM_URL`.
- *   - PULL_FROM_URL requires the URL's domain to be verified in the TikTok
- *     developer console. A presigned R2 URL will NOT work until the R2 custom
- *     domain is added and verified — this is the main integration blocker.
- *   - Unaudited apps can only post to the creator's own private drafts.
- *   - Publishing is async: poll `/v2/post/publish/status/fetch/` for
- *     PUBLISH_COMPLETE before reporting success.
- */
-const dispatchToTikTok: PlatformDispatcher = (input) => {
-  throw new NotImplementedError("TikTok dispatch is not implemented yet (Phase 2)", {
-    context: { postId: input.postId, platform: "tiktok" },
-  });
-};
-
-/**
- * Instagram Reels via the Meta Graph API.
- *
- * Phase 2 notes:
- *   - Two calls: `POST /{ig-user-id}/media` with `media_type=REELS` and
- *     `video_url`, then `POST /{ig-user-id}/media_publish` with the creation id.
- *   - The container is not ready immediately — poll `status_code` until
- *     FINISHED. Publishing early returns a confusing generic error.
- *   - Requires an Instagram Business or Creator account linked to a Page.
- *   - Rate limit is 25 published posts per IG user per 24h; a 429 here is
- *     retryable but should back off by hours, not seconds.
- */
-const dispatchToInstagram: PlatformDispatcher = (input) => {
-  throw new NotImplementedError("Instagram Reels dispatch is not implemented yet (Phase 2)", {
-    context: { postId: input.postId, platform: "instagram" },
-  });
-};
-
-/**
- * Facebook Reels via the Meta Graph API.
- *
- * Phase 2 notes:
- *   - Separate endpoint from Instagram despite the shared app:
- *     `POST /{page-id}/video_reels`, start → upload → finish phases.
- *   - Authenticates with a Page access token, not the user token. Exchange the
- *     user token for a long-lived one, then fetch the Page token from
- *     `/me/accounts`.
- */
-const dispatchToFacebook: PlatformDispatcher = (input) => {
-  throw new NotImplementedError("Facebook Reels dispatch is not implemented yet (Phase 2)", {
-    context: { postId: input.postId, platform: "facebook" },
-  });
-};
-
-/**
- * Dispatcher registry.
- *
- * Typed as a total `Record<Platform, ...>`, so adding a platform to `PLATFORMS`
- * is a compile error until a dispatcher exists for it.
- */
-export const dispatchers: Readonly<Record<Platform, PlatformDispatcher>> = Object.freeze({
-  tiktok: dispatchToTikTok,
-  instagram: dispatchToInstagram,
-  facebook: dispatchToFacebook,
-});
+// The dispatcher function type lives with the registry in
+// services/dispatchers/index.ts, which is what implements it.
 
 export interface DispatchStepInput {
   readonly postId: string;
@@ -142,7 +81,6 @@ export interface DispatchStepInput {
  * (1 hour) covers the platform's fetch and any retry inside a single attempt,
  * without leaving a long-lived readable URL lying around.
  *
- * @throws {NotImplementedError} Always, in Phase 1.
  */
 export async function dispatchToPlatform(input: DispatchStepInput): Promise<DispatchResult> {
   const { platform, postId } = input;
